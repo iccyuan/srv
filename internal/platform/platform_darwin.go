@@ -12,6 +12,7 @@ func init() {
 	Notif = darwinNotifier{}
 	Open = darwinOpener{}
 	Sh = unixShell{}
+	Prompt = darwinPrompter{}
 }
 
 // darwinOpener uses the system `open` command -- the macOS-native

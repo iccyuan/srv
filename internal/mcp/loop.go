@@ -52,6 +52,8 @@ func Run(cfg *config.Config, versionStr string) error {
 	// it inline (it must read replies on the SAME buffered reader the
 	// loop uses, or buffered bytes are lost). See elicit.go.
 	stdinReader = rd
+	elicitAutoCancelThreshold = defaultElicitAutoCancelThreshold
+	elicitAutoCancelled = false
 	for {
 		line, err := rd.ReadString('\n')
 		if err != nil {
@@ -85,12 +87,22 @@ func Run(cfg *config.Config, versionStr string) error {
 			// protocolVersion -- capability negotiation is the gate, and
 			// changing the version string risks other client behaviour.
 			var ip struct {
+				ClientInfo struct {
+					Name    string `json:"name"`
+					Version string `json:"version"`
+				} `json:"clientInfo"`
 				Capabilities struct {
 					Elicitation *json.RawMessage `json:"elicitation"`
 				} `json:"capabilities"`
 			}
 			_ = json.Unmarshal(req.Params, &ip)
+			clientName = strings.TrimSpace(ip.ClientInfo.Name)
+			clientVersion = strings.TrimSpace(ip.ClientInfo.Version)
 			clientElicitation = ip.Capabilities.Elicitation != nil
+			elicitAutoCancelled = false
+			if clientName != "" {
+				mcplog.Logf("initialize client=%s/%s", clientName, clientVersion)
+			}
 			mcplog.Logf("initialize elicitation=%v", clientElicitation)
 			send(response(req.ID, map[string]any{
 				"protocolVersion": protocolVersion,

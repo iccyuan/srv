@@ -31,6 +31,7 @@ package platform
 
 import (
 	"os/exec"
+	"time"
 )
 
 // Process is the spawn + signal + liveness surface every long-lived
@@ -152,18 +153,29 @@ type Shell interface {
 	Command(cmd string) *exec.Cmd
 }
 
-// Proc, Term, Sec, Stats, Notif are the package-level instances
-// callers reach for. Initialised exactly once per process by the
-// platform_<goos>.go init() that matches the build target. Tests
+// Prompter surfaces an OS-native Allow/Deny confirmation dialog when
+// an MCP client cannot prompt the user itself (e.g. doesn't render
+// elicitation UI or auto-cancels elicitation requests). Returns
+// (allow, asked): asked=false means no interactive GUI is available
+// or the dialog timed out -- callers must degrade safely to hard-deny,
+// never treat unavailable as allowed.
+type Prompter interface {
+	Confirm(title, body string, timeout time.Duration) (allow bool, asked bool)
+}
+
+// Proc, Term, Sec, Stats, Notif, Open, Sh, Prompt are the package-level
+// instances callers reach for. Initialised exactly once per process by
+// the platform_<goos>.go init() that matches the build target. Tests
 // may overwrite these to inject stubs; restore the original value
 // via defer to keep the rest of the suite running against the real
 // implementation.
 var (
-	Proc  Process
-	Term  Console
-	Sec   Crypto
-	Stats SystemStats
-	Notif Notifier
-	Open  Opener
-	Sh    Shell
+	Proc   Process
+	Term   Console
+	Sec    Crypto
+	Stats  SystemStats
+	Notif  Notifier
+	Open   Opener
+	Sh     Shell
+	Prompt Prompter
 )

@@ -23,6 +23,7 @@ func init() {
 	Notif = linuxNotifier{}
 	Open = xdgOpener{}
 	Sh = unixShell{}
+	Prompt = linuxPrompter{}
 }
 
 // linuxProcess extends unixProcessBase with /proc-based start-time

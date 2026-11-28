@@ -62,6 +62,9 @@ func TestInitInstallsRealImplementations(t *testing.T) {
 	if Sec == nil {
 		t.Error("Sec is nil; platform_<goos>.go init didn't run")
 	}
+	if Prompt == nil {
+		t.Error("Prompt is nil; platform_<goos>.go init didn't run")
+	}
 }
 
 // TestProcessSelfLiveness is an end-to-end check that the real

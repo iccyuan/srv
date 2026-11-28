@@ -22,6 +22,7 @@ func init() {
 	Notif = windowsNotifier{}
 	Open = windowsOpener{}
 	Sh = windowsShell{}
+	Prompt = windowsPrompter{}
 }
 
 // windowsShell uses COMSPEC (cmd.exe by default). PowerShell is a

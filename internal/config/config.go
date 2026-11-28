@@ -725,6 +725,17 @@ type GuardConfig struct {
 	// rule set. Useful for "allow `rm -rf ./tmp/...` from this profile
 	// only" without disabling the whole pattern.
 	Allow []string `json:"allow,omitempty"`
+	// ConfirmFallback controls the fallback confirmation prompt when
+	// MCP elicitation cannot ask the human (e.g. an MCP client declares
+	// elicitation but immediately auto-cancels without rendering UI):
+	//   "" / "auto" (default): fall back to the OS confirmation dialog
+	//               only when MCP elicitation errored or auto-cancelled.
+	//               Clients with working elicitation (Claude Code) and
+	//               clients that omitted elicitation are unaffected.
+	//   "always":   also use the OS confirmation dialog when the MCP
+	//               client did not advertise elicitation at all.
+	//   "off":      disable OS confirmation fallback completely.
+	ConfirmFallback string `json:"confirm_fallback,omitempty"`
 }
 
 // GuardRule is one named pattern. Name is shown to the model in the
@@ -761,6 +772,24 @@ func (c *Config) GuardActive() bool {
 		return !*c.Guard.GlobalOff
 	}
 	return true
+}
+
+// GuardConfirmFallback resolves the guard confirmation fallback policy:
+// SRV_GUARD_CONFIRM_FALLBACK env > config.Guard.ConfirmFallback > "auto".
+// Returns one of "auto", "always", or "off".
+func (c *Config) GuardConfirmFallback() string {
+	raw := strings.TrimSpace(os.Getenv("SRV_GUARD_CONFIRM_FALLBACK"))
+	if raw == "" && c != nil && c.Guard != nil {
+		raw = strings.TrimSpace(c.Guard.ConfirmFallback)
+	}
+	switch strings.ToLower(raw) {
+	case "off", "false", "0", "none", "disabled":
+		return "off"
+	case "always", "on", "true", "1":
+		return "always"
+	default:
+		return "auto"
+	}
 }
 
 // JobNotifyConfig captures the user's notification preferences for

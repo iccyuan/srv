@@ -2,6 +2,8 @@
 
 package platform
 
+import "time"
+
 func init() {
 	Proc = bsdProcess{}
 	Term = unixConsole{}
@@ -13,6 +15,7 @@ func init() {
 	// caller already logs. Same fallback as Linux.
 	Open = xdgOpener{}
 	Sh = unixShell{}
+	Prompt = bsdPrompter{}
 }
 
 // bsdProcess extends unixProcessBase. FreeBSD has /compat/linux/proc
@@ -49,4 +52,10 @@ func (bsdNotifier) Toast(_, _ string) error {
 	// error lets the caller log "no local notifier" and skip; the
 	// webhook side keeps working unaffected.
 	return errUnsupportedNotifier
+}
+
+type bsdPrompter struct{}
+
+func (bsdPrompter) Confirm(_, _ string, _ time.Duration) (bool, bool) {
+	return false, false
 }

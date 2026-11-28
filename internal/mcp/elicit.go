@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"srv/internal/mcplog"
 	"strings"
+	"time"
 )
 
 // MCP elicitation: putting a human in the loop when the guard fires.
@@ -43,15 +44,42 @@ var stdinReader *bufio.Reader
 // *client* capability in MCP -- the server doesn't advertise it; it
 // just checks the client can be asked before sending a request. False
 // (the default, and the value under any client that didn't declare it)
-// routes the guard back to its original hard-deny.
+// routes the guard back to its original hard-deny (unless a fallback
+// ConfirmProvider opts in).
 var clientElicitation bool
+
+// clientName / clientVersion record the peer's initialize clientInfo
+// for diagnostics and logging.
+var (
+	clientName    string
+	clientVersion string
+)
+
+// defaultElicitAutoCancelThreshold is the minimum plausible wall-clock
+// time for a human to see a prompt and click Cancel. MCP clients that
+// advertise `elicitation` without rendering interactive UI (such as
+// Antigravity) reply `{"action":"cancel"}` programmatically within a
+// few milliseconds (~1-30ms). A cancel faster than this threshold is
+// classified as "client auto-cancelled without prompting" so the
+// confirmation chain can fall back to an extension provider (e.g.
+// OS-native dialog). Left at 0 outside Run() so unit tests using
+// instant in-memory readers stay deterministic unless they opt in.
+const defaultElicitAutoCancelThreshold = 150 * time.Millisecond
+
+var (
+	elicitAutoCancelThreshold time.Duration
+	elicitAutoCancelled       bool
+)
+
+// elicitNow is the clock seam for auto-cancel timing tests.
+var elicitNow = time.Now
 
 // elicitSeq generates ids for server->client requests. Rendered as
 // the string "srv-elicit-N" so it can never collide with a
 // client-chosen request id (the client picks its own id space).
 var elicitSeq int
 
-// elicitFnForTests, when set, replaces the real transport round-trip
+// elicitFnForTests, when set, replaces the real confirmation chain
 // so unit tests can drive the guard's allow/deny branches without a
 // live MCP peer. Mirrors the guardConfigForTests seam.
 var elicitFnForTests func(prompt string) (allow bool, asked bool)
@@ -62,25 +90,42 @@ var elicitFnForTests func(prompt string) (allow bool, asked bool)
 // be prompted or the answer was non-accept / empty).
 var elicitPasswordFnForTests func(prompt string) (password string, asked bool)
 
-// elicitConfirm asks the human, via the MCP client, to allow or deny
-// an operation. Returns (allow, asked):
+// elicitConfirm asks the human to allow or deny an operation via the
+// extensible confirmation chain (MCP elicitation first, then registered
+// fallback providers such as OS-native confirmation dialogs).
+// Returns (allow, asked):
 //
-//	asked=false -> the client could not be asked (no elicitation
-//	               capability, transport gone, or a JSON-RPC error
-//	               back). Caller must fall back to hard-deny; we never
-//	               treat "couldn't ask" as "allowed".
+//	asked=false -> no provider could ask the human. Caller must fall
+//	               back to hard-deny; we never treat "couldn't ask"
+//	               as "allowed".
 //	asked=true  -> the human answered. allow=true means Accept; a
 //	               Decline or Cancel comes back allow=false.
 func elicitConfirm(prompt string) (allow bool, asked bool) {
 	if elicitFnForTests != nil {
 		return elicitFnForTests(prompt)
 	}
+	return runConfirmChain(prompt)
+}
+
+// elicitConfirmViaMCP runs the primary MCP `elicitation/create` round
+// trip. Clients with working elicitation UI (Claude Code, etc.) finish
+// here without touching any fallback provider.
+func elicitConfirmViaMCP(ctx *ConfirmContext) (allow bool, asked bool) {
 	if !clientElicitation || stdinReader == nil {
 		return false, false
 	}
+	if elicitAutoCancelled {
+		// Earlier in this same MCP session the peer already proved it
+		// auto-cancels elicitation without showing UI; skip straight
+		// to fallback providers. Reset on next initialize.
+		ctx.MCPAutoCancelled = true
+		return false, false
+	}
+	ctx.MCPAttempted = true
 
 	elicitSeq++
 	id := fmt.Sprintf("srv-elicit-%d", elicitSeq)
+	sentAt := elicitNow()
 
 	// requestedSchema is a no-property object: we only need a binary
 	// Accept/Decline, which MCP conveys via the response `action`, not
@@ -91,7 +136,7 @@ func elicitConfirm(prompt string) (allow bool, asked bool) {
 		"id":      id,
 		"method":  "elicitation/create",
 		"params": map[string]any{
-			"message": prompt,
+			"message": ctx.Prompt,
 			"requestedSchema": map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},
@@ -128,6 +173,7 @@ func elicitConfirm(prompt string) (allow bool, asked bool) {
 		if f.Method == "" && bytes.Equal(bytes.TrimSpace(f.ID), want) {
 			if f.Error != nil {
 				mcplog.Logf("elicit id=%s error=%d %s", id, f.Error.Code, f.Error.Message)
+				ctx.MCPError = true
 				return false, false
 			}
 			var res struct {
@@ -135,11 +181,21 @@ func elicitConfirm(prompt string) (allow bool, asked bool) {
 			}
 			_ = json.Unmarshal(f.Result, &res)
 			a := strings.ToLower(strings.TrimSpace(res.Action))
+			elapsed := elicitNow().Sub(sentAt)
 			mcplog.Logf("elicit id=%s action=%s", id, a)
-			// Only an explicit accept allows. decline / cancel /
+			if a == "accept" {
+				return true, true
+			}
+			if a == "cancel" && elicitAutoCancelThreshold > 0 && elapsed < elicitAutoCancelThreshold {
+				mcplog.Logf("elicit id=%s auto-cancelled in %dms; falling back", id, elapsed.Milliseconds())
+				elicitAutoCancelled = true
+				ctx.MCPAutoCancelled = true
+				return false, false
+			}
+			// Only an explicit accept allows. decline / human cancel /
 			// anything unrecognised is treated as "do not proceed" --
 			// the safe default for a guard.
-			return a == "accept", true
+			return false, true
 		}
 
 		// Frames a serial client can legitimately interleave while we

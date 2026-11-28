@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **MCP guard 可扩展确认回退链 + 原生 OS 确认弹窗**(`internal/mcp/confirm.go`、`internal/mcp/elicit.go`、`internal/platform/platform_*_prompt.go`、`internal/config/config.go`):部分 MCP 客户端在 `initialize` 声明了 `elicitation` capability 但并未渲染交互弹窗(例如 Antigravity),会在数毫秒内自动回 `action=cancel`,导致 `srv` 误判为"用户主动拒绝"(`guardDenied`)而用户从未见到任何提示。现引入可扩展的 `ConfirmProvider` 责任链(优先 MCP elicitation,失败或 <150ms 自动取消时回落后续 provider)与 `platform.Prompter` 跨平台接口(Windows `MessageBoxTimeoutW` / macOS `osascript` / Linux `zenity`/`kdialog`,默认按钮为拒绝、55s 超时防挂起,无 GUI / 单元测试下自动降级为 `guardBlocked`)。可通过 `config.guard.confirm_fallback` 或 `SRV_GUARD_CONFIRM_FALLBACK`(`auto` / `always` / `off`,默认 `auto`)控制:默认 `auto` 仅在 MCP elicitation 报错或瞬时自动取消时触发,完全不影响 Claude Code 等原生支持 elicitation 的客户端,也不影响未声明 elicitation 的其他 AI 客户端。`initialize` 同步在独立日志行记录 `client=<name>/<version>`(不改动 `initialize elicitation=<bool>` 格式以保持 `srv doctor` 兼容)。
+
 ### Fixed
 - **sync 在远端 tar 提前退出时永久挂起**(`internal/syncx/sync.go`、`pull.go`):远端 `mkdir -p` 失败 / 磁盘满 / tar 拒绝流时,x/crypto 的 `Session.Wait` 已关掉内部 stdin 管道,本地 tar 生产者卡在 `pw.Write`,`<-errCh` 永不返回。push 侧现在在远端结束后先 `pr.CloseWithError` 再等生产者;pull 侧所有提前返回都先关读端(`abort`)。
 - **MCP 流式回调数据竞争**(`internal/sshx/client.go`):`RunStream` 从 stdout / stderr 两个 goroutine 并发调 `onChunk`,MCP `run`/`tail` 的字节计数、oversize 关闭、断线续传偏移都在无锁改状态。回调现在在 `RunStream` 内部串行化,调用方无需自己加锁。
